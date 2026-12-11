@@ -10,12 +10,36 @@ Requires Python 3 with pandas.
     ./categorize.py ~/spend_analysis_data/*.csv      # write categorization rules
     ./spend_analysis.py ~/spend_analysis_data/*.csv  # write out.csv
 
-Both read your rules from `spend_analysis.csv` in the current directory; pass
-`--rules path/to/rules.csv` to use another file. The rules file is personal, so
-it is not part of the repo.
-
 Each csv's file name becomes its `Account` in the output, so give each account
 its own file, e.g. `wellsfargo_checking.csv`, `wellsfargo_creditcard_spouse.csv`.
+
+`spend_analysis.py -o path/to/file.csv` writes somewhere other than `out.csv`
+in the current directory.
+
+Your rules are personal, so they live outside the repo, in `rules.csv` in
+your user config folder:
+
+| System | Rules file |
+|---|---|
+| Linux, Mac | `~/.config/spend_analysis/rules.csv` |
+| Windows | `%APPDATA%\spend_analysis\rules.csv` (e.g. `C:\Users\you\AppData\Roaming\...`) |
+
+If `XDG_CONFIG_HOME` is set, `$XDG_CONFIG_HOME/spend_analysis/rules.csv` is
+used instead. `categorize.py` creates the file on first run, and `--help` on
+either script shows the path. Pass `--rules path/to/rules.csv` to use another
+file.
+
+### Windows
+
+Run the scripts with `python` (or `py`), and list each csv file, since Command
+Prompt and PowerShell do not expand `*.csv`:
+
+    python categorize.py C:\data\citi.csv C:\data\discover.csv
+    python spend_analysis.py C:\data\citi.csv C:\data\discover.csv
+
+`categorize.py` works without extra packages, but Tab completion and editing
+the suggested regex need `pip install pyreadline3`. Without it, press Enter to
+accept the suggestion or type a new regex.
 
 ## out.csv
 
@@ -70,8 +94,8 @@ first. For each group:
   covers a whole chain at once, e.g. `HY-VEE` instead of `HY-VEE NEW`.
 
 Each rule is saved to the rules file as soon as you enter it, and every
-transaction it matches leaves the list. The file is created if it does not
-exist. Order and wording can be tidied by editing the file directly.
+transaction it matches leaves the list. Order and wording can be tidied by
+editing the file directly.
 
 ## Tests
 

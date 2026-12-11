@@ -12,7 +12,8 @@ Output columns: Date, Amount, Type, Category, Description, Account
             accounts; leave them out of income and spending totals so card
             purchases are not counted twice.
 
-Categories and types come from the rules in spend_analysis.csv (regex,category,type).
+Categories and types come from a rules csv (regex,category,type); see
+default_rules_path for where it lives unless --rules names another file.
 The first rule whose regex matches the description wins. A rule with a blank
 type is an Expense. A transaction no rule matches is an Expense if money went
 out, and Unknown if money came in.
@@ -32,6 +33,22 @@ import pandas as pd
 NORMALIZED_COLUMNS = ["Date", "Amount", "Description"]
 OUTPUT_COLUMNS = ["Date", "Amount", "Type", "Category", "Description", "Account"]
 TYPES = {"Income", "Expense", "Savings", "Transfer"}
+
+
+def default_rules_path():
+    """
+    Where the rules file lives unless --rules names another file:
+        $XDG_CONFIG_HOME/spend_analysis/rules.csv, if XDG_CONFIG_HOME is set;
+        %APPDATA%\\spend_analysis\\rules.csv on Windows;
+        ~/.config/spend_analysis/rules.csv otherwise.
+    """
+    if os.environ.get("XDG_CONFIG_HOME"):
+        base = os.environ["XDG_CONFIG_HOME"]
+    elif os.name == "nt" and os.environ.get("APPDATA"):
+        base = os.environ["APPDATA"]
+    else:
+        base = os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "spend_analysis", "rules.csv")
 
 
 def load_rules(path_or_buffer):
@@ -276,7 +293,7 @@ def load_rules_or_exit(path):
     Load the rules file for a command line tool, exiting with a helpful message on problems.
     """
     if not os.path.exists(path):
-        sys.exit(f"Error: rules file {path} not found. Run categorize.py to create one, or see README.md.")
+        sys.exit(f"Error: rules file {path} not found. Run categorize.py to create it, or see README.md.")
     try:
         return load_rules(path)
     except ValueError as error:
@@ -288,17 +305,18 @@ def main():
     The main entry point when this module is run as a script.
     """
     parser = argparse.ArgumentParser(
-        description="Takes in transaction history from csv files and aggregates them into one csv called out.csv"
+        description="Combine transaction history csv files into one categorized csv."
     )
     parser.add_argument("files", nargs="+", help="Citi, Discover, or Wells Fargo csv exports")
-    parser.add_argument("--rules", default="spend_analysis.csv", help="categorization rules csv (default: %(default)s)")
+    parser.add_argument("--rules", default=default_rules_path(), help="categorization rules csv (default: %(default)s)")
+    parser.add_argument("-o", "--output", default="out.csv", help="csv file to write (default: %(default)s)")
     args = parser.parse_args()
 
     rules = load_rules_or_exit(args.rules)
     result = finalize(load_transactions(args.files), rules)
-    result.to_csv("out.csv", index=False)
+    result.to_csv(args.output, index=False)
 
-    print(f"Wrote {len(result)} transactions to out.csv", file=sys.stderr)
+    print(f"Wrote {len(result)} transactions to {args.output}", file=sys.stderr)
     print(result.groupby("Type")["Amount"].agg(["count", "sum"]).round(2).to_string(), file=sys.stderr)
 
 

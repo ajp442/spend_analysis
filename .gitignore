@@ -131,5 +131,7 @@ dmypy.json
 # Generated output (contains personal transaction data)
 out.csv
 
-# Personal categorization rules; each user keeps their own
+# Personal categorization rules, in case one is kept here. Their default
+# home is outside the repo (see README.md); spend_analysis.csv is the old name.
+rules.csv
 spend_analysis.csv

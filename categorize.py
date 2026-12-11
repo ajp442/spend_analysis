@@ -154,7 +154,7 @@ def show_group(key, group, position, unknown):
     """
     total = group["Amount"].sum()
     print()
-    print(f"── {position} ── {len(unknown)} uncategorized transactions, "
+    print(f"-- {position} -- {len(unknown)} uncategorized transactions, "
           f"${unknown['Amount'].abs().sum():,.2f} moved, {unknown['Key'].nunique()} merchants left")
     print(f"   {key}: {len(group)} transactions, net ${total:,.2f}")
     samples = group.drop_duplicates("Description").sort_values("Date", ascending=False).head(SAMPLE_COUNT)
@@ -238,15 +238,18 @@ def main():
     """
     parser = argparse.ArgumentParser(description="Interactively write categorization rules for uncategorized transactions.")
     parser.add_argument("files", nargs="+", help="Citi, Discover, or Wells Fargo csv exports")
-    parser.add_argument("--rules", default="spend_analysis.csv", help="categorization rules csv to append to (default: %(default)s)")
+    parser.add_argument("--rules", default=sa.default_rules_path(),
+                        help="categorization rules csv to append to, created if missing (default: %(default)s)")
     args = parser.parse_args()
 
     if not os.path.exists(args.rules):
+        os.makedirs(os.path.dirname(os.path.abspath(args.rules)), exist_ok=True)
         with open(args.rules, "w", encoding="utf-8") as file:
             file.write("regex,category,type\n")
         print(f"Created {args.rules}", file=sys.stderr)
 
     rules = sa.load_rules_or_exit(args.rules)
+    print(f"Rules: {args.rules}", file=sys.stderr)
     transactions = sa.finalize(sa.load_transactions(args.files), rules)
     unknown = transactions[transactions["Category"] == "unknown"].copy()
     unknown["Key"] = unknown["Description"].map(merchant_key)
@@ -284,7 +287,7 @@ def main():
             category_types[category] = type_
             added += 1
             matched = unknown[mask]
-            print(f"     added: {regex} → {category} ({type_}); "
+            print(f"     added: {regex} -> {category} ({type_}); "
                   f"categorizes {len(matched)} transactions (${matched['Amount'].abs().sum():,.2f})")
             unknown = unknown[~mask]
     except (EOFError, KeyboardInterrupt):
