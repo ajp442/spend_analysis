@@ -246,24 +246,14 @@ def finalize(transactions, rules):
     return df[OUTPUT_COLUMNS]
 
 
-def main():
+def load_transactions(paths):
     """
-    The main entry point when this module is run as a script.
+    Read and normalize each bank csv, returning one dataframe with
+    Date, Amount, Description and Account columns. Exits if none can be read.
     """
-    parser = argparse.ArgumentParser(
-        description="Takes in transaction history from csv files and aggregates them into one csv called out.csv"
-    )
-    parser.add_argument("files", nargs="+", help="Citi, Discover, or Wells Fargo csv exports")
-    args = parser.parse_args()
-
-    try:
-        rules = load_rules("spend_analysis.csv")
-    except ValueError as error:
-        sys.exit(f"Error in spend_analysis.csv: {error}")
-
     transaction_dataframes = []
 
-    for path in args.files:
+    for path in paths:
         # utf-8-sig strips the byte order mark Discover puts at the start of its file.
         df = pd.read_csv(path, encoding="utf-8-sig")
         name, normalize = detect_format(df.columns)
@@ -278,7 +268,34 @@ def main():
     if not transaction_dataframes:
         sys.exit("Error: no files could be read.")
 
-    result = finalize(pd.concat(transaction_dataframes, ignore_index=True), rules)
+    return pd.concat(transaction_dataframes, ignore_index=True)
+
+
+def load_rules_or_exit(path):
+    """
+    Load the rules file for a command line tool, exiting with a helpful message on problems.
+    """
+    if not os.path.exists(path):
+        sys.exit(f"Error: rules file {path} not found. Run categorize.py to create one, or see README.md.")
+    try:
+        return load_rules(path)
+    except ValueError as error:
+        sys.exit(f"Error in {path}: {error}")
+
+
+def main():
+    """
+    The main entry point when this module is run as a script.
+    """
+    parser = argparse.ArgumentParser(
+        description="Takes in transaction history from csv files and aggregates them into one csv called out.csv"
+    )
+    parser.add_argument("files", nargs="+", help="Citi, Discover, or Wells Fargo csv exports")
+    parser.add_argument("--rules", default="spend_analysis.csv", help="categorization rules csv (default: %(default)s)")
+    args = parser.parse_args()
+
+    rules = load_rules_or_exit(args.rules)
+    result = finalize(load_transactions(args.files), rules)
     result.to_csv("out.csv", index=False)
 
     print(f"Wrote {len(result)} transactions to out.csv", file=sys.stderr)
