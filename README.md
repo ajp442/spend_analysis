@@ -62,21 +62,31 @@ columns, and the sum of Amount as values gives monthly cash flow. Filter to
 
 ## report.py
 
-Builds `report.html`, an interactive cash-flow report, from `out.csv`. Open it
-in any web browser. It is one self-contained file that loads nothing from the
+Builds `report.html`, an interactive cash-flow and spending report, from
+`out.csv`. Open it in any web browser. It is one self-contained file that loads nothing from the
 internet, so your transactions stay on your computer, but the file contains
 them: share it only with people who may see them.
 
     ./report.py                          # out.csv -> report.html
     ./report.py my_out.csv -o 2026.html
 
+The **Cash flow** tab shows:
+
 - Totals: income, spending, savings and net cash flow.
 - Monthly cash flow: money in above the line, money out below, with net as a
   line. Hover over a month for its values, and click it to focus everything
   else on it.
-- Spending by category, largest first. Click a category to see its merchants,
-  and a merchant to see its transactions.
-- Every transaction, sortable by any column.
+
+The **Spending** tab shows:
+
+- Monthly spending, each bar split by category. Your seven biggest categories
+  get a color each; the rest are grouped as "Other categories", and
+  uncategorized spending is gray.
+- Spending by category, largest first, in the same colors. Click a category to
+  see its merchants (its months stay highlighted above), and a merchant to see
+  its transactions.
+
+Both tabs list every transaction below, sortable by any column.
 
 The date range, account and search box at the top apply to everything, and
 each click adds a filter you can remove. Transfers between your own accounts
