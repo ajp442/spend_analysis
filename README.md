@@ -72,8 +72,8 @@ them: share it only with people who may see them.
 
 - Totals: income, spending, savings and net cash flow.
 - Monthly cash flow: money in above the line, money out below, with net as a
-  line. Click a month to focus everything else on it; "Show table" lists the
-  values.
+  line. Hover over a month for its values, and click it to focus everything
+  else on it.
 - Spending by category, largest first. Click a category to see its merchants,
   and a merchant to see its transactions.
 - Every transaction, sortable by any column.

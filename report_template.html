@@ -185,12 +185,10 @@ tr.clickable:hover td { background: var(--hover); }
   <section class="card" aria-labelledby="cashflow-title">
     <div class="card-head">
       <h2 id="cashflow-title">Monthly cash flow</h2>
-      <button class="link-button" id="cashflow-toggle" aria-expanded="false">Show table</button>
     </div>
     <p class="card-sub">Money in above the line, money out below. Click a month to focus on it.</p>
     <div class="legend" id="cashflow-legend"></div>
     <div id="cashflow-chart"></div>
-    <div id="cashflow-table" hidden></div>
   </section>
 
   <section class="card" aria-labelledby="category-title">
@@ -242,7 +240,7 @@ const CHART_TYPES = new Set(SERIES.map(s => s.type)); // Transfers are left out 
 const MAX_MERCHANTS = 15;
 
 const state = { range: "all", account: "", search: "", month: null, category: null, merchant: null,
-                sort: { key: "date", dir: -1 }, showCashflowTable: false };
+                sort: { key: "date", dir: -1 } };
 
 // ---------- helpers ----------
 const $ = id => document.getElementById(id);
@@ -459,7 +457,6 @@ function renderCashflow() {
   host.replaceChildren();
   if (!data.some(d => SERIES.some(s => d.values[s.type] !== 0))) {
     host.append(el("div", { class: "empty" }, "No transactions match these filters."));
-    renderCashflowTable(data);
     return;
   }
   const width = Math.max(320, host.clientWidth);
@@ -488,7 +485,7 @@ function renderCashflow() {
   const cx = i => m.left + band * i + band / 2;
 
   const svg = svgEl("svg", { viewBox: `0 0 ${width} ${height}`, height, role: "img",
-                             "aria-label": "Monthly cash flow chart; use Show table for the values" });
+                             "aria-label": "Monthly cash flow chart; focus a month for its values" });
 
   // Gridlines and y ticks.
   for (const t of ticks) {
@@ -560,32 +557,6 @@ function renderCashflow() {
   });
 
   host.append(svg);
-  renderCashflowTable(data);
-}
-
-function renderCashflowTable(data) {
-  const host = $("cashflow-table");
-  host.hidden = !state.showCashflowTable;
-  $("cashflow-toggle").textContent = state.showCashflowTable ? "Hide table" : "Show table";
-  $("cashflow-toggle").setAttribute("aria-expanded", String(state.showCashflowTable));
-  if (!state.showCashflowTable) return;
-  const table = el("table");
-  const head = el("tr");
-  head.append(el("th", {}, "Month"), ...SERIES.map(s => el("th", { class: "num" }, s.label)), el("th", { class: "num" }, "Net"));
-  const thead = el("thead");
-  thead.append(head);
-  table.append(thead);
-  const body = el("tbody");
-  for (const d of [...data].reverse()) {
-    const tr = el("tr");
-    tr.append(el("td", {}, monthName(d.month)), ...SERIES.map(s => el("td", { class: "num" }, money(d.values[s.type]))),
-              el("td", { class: "num" }, money(d.net)));
-    body.append(tr);
-  }
-  table.append(body);
-  const wrap = el("div", { class: "table-wrap" });
-  wrap.append(table);
-  host.replaceChildren(wrap);
 }
 
 // ---------- spending by category / merchant ----------
@@ -762,7 +733,6 @@ function init() {
   if (!ROWS.length) return;
   setupFilters();
   renderCashflowLegend();
-  $("cashflow-toggle").addEventListener("click", () => { state.showCashflowTable = !state.showCashflowTable; renderCashflow(); });
   $("category-back").addEventListener("click", () => { state.category = null; state.merchant = null; render(); });
   let timer;
   window.addEventListener("resize", () => { clearTimeout(timer); timer = setTimeout(renderCashflow, 100); });
