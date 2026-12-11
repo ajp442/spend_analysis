@@ -130,3 +130,6 @@ dmypy.json
 
 # Generated output (contains personal transaction data)
 out.csv
+
+# Personal categorization rules; each user keeps their own
+spend_analysis.csv

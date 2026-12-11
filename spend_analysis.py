@@ -1,11 +1,21 @@
 #!/usr/bin/env python3
 """
 Combine transaction history csv files from Citi, Discover, and Wells Fargo into
-one normalized, categorized csv (out.csv).
+one normalized, categorized csv (out.csv), ready for spreadsheet pivot tables.
 
-Normalized columns: Date, Amount, Description, Account, Category
-    Amount sign convention: money spent is positive, money in
-    (payments, refunds, deposits) is negative.
+Output columns: Date, Amount, Type, Category, Description, Account
+    Date:   YYYY-MM-DD
+    Amount: cash-flow sign convention: money in (paychecks, refunds) is
+            positive, money out (purchases, payments) is negative.
+    Type:   Income, Expense, Savings, Transfer, or Unknown. Transfers (such as
+            paying off a credit card from checking) move money between your own
+            accounts; leave them out of income and spending totals so card
+            purchases are not counted twice.
+
+Categories and types come from the rules in spend_analysis.csv (regex,category,type).
+The first rule whose regex matches the description wins. A rule with a blank
+type is an Expense. A transaction no rule matches is an Expense if money went
+out, and Unknown if money came in.
 
 Can run pydoctest on this module with the following command:
 python -m doctest -v spend_analysis.py
@@ -20,34 +30,71 @@ from io import StringIO  # noqa: F401 # pylint: disable=W0611
 import pandas as pd
 
 NORMALIZED_COLUMNS = ["Date", "Amount", "Description"]
+OUTPUT_COLUMNS = ["Date", "Amount", "Type", "Category", "Description", "Account"]
+TYPES = {"Income", "Expense", "Savings", "Transfer"}
 
 
-def lookup(description, lookups):
+def load_rules(path_or_buffer):
+    """
+    Read the regex,category,type rules file, checking every type is a known one.
+
+    >>> rules = load_rules(StringIO('''regex,category,type
+    ... PAYROLL,paycheck,Income
+    ... ALDI,food,
+    ... '''))
+    >>> rules.values.tolist()
+    [['PAYROLL', 'paycheck', 'Income'], ['ALDI', 'food', '']]
+
+    >>> load_rules(StringIO('''regex,category,type
+    ... PAYROLL,paycheck,Incom
+    ... '''))
+    Traceback (most recent call last):
+    ...
+    ValueError: Unknown type 'Incom' for regex 'PAYROLL'; use one of: Expense, Income, Savings, Transfer (or leave blank for Expense)
+    """
+    rules = pd.read_csv(path_or_buffer, dtype=str, keep_default_na=False)
+    for row in rules.itertuples(index=False):
+        if row.type and row.type not in TYPES:
+            raise ValueError(
+                f"Unknown type {row.type!r} for regex {row.regex!r}; use one of: "
+                f"{', '.join(sorted(TYPES))} (or leave blank for Expense)"
+            )
+    return rules
+
+
+def classify(description, amount, rules):
     """
     Parameters :
-        description (str): The description of the transaction we wish to find the category for.
-        lookups (pandas.dataframe): A two column table with regular expressions and categories.
+        description (str): The description of the transaction.
+        amount (float): The transaction amount; negative means money went out.
+        rules (pandas.dataframe): regex, category, type table from load_rules.
 
     Returns:
-         category (str): The category description belongs to.
+         (category, type) for the transaction.
 
-    >>> csv_string = '''
-    ... regex,category
-    ... ALDI,food
-    ... AMAZING THREADS,merchandise
-    ... '''
-    >>> csv_string_io = StringIO(csv_string)
-    >>> lookups_df = pd.read_csv(csv_string_io)
-    >>> lookup("ALDI 72083 CRYSTAL MN", lookups_df)
-    'food'
+    >>> rules = load_rules(StringIO('''regex,category,type
+    ... DISCOVER E-PAYMENT,card payment,Transfer
+    ... ALDI,food,
+    ... '''))
+    >>> classify("DISCOVER E-PAYMENT 261207 3002", -1072.07, rules)
+    ('card payment', 'Transfer')
 
-    >>> lookup("THE AMAZING THREADS INC", lookups_df)
-    'merchandise'
+    A rule with a blank type is an Expense, even for a refund.
+    >>> classify("ALDI 72083 CRYSTAL MN", -40.00, rules)
+    ('food', 'Expense')
+    >>> classify("ALDI 72083 CRYSTAL MN", 5.00, rules)
+    ('food', 'Expense')
+
+    With no matching rule, money out is an Expense and money in is Unknown.
+    >>> classify("THE AMAZING THREADS INC", -25.00, rules)
+    ('unknown', 'Expense')
+    >>> classify("ZELLE FROM SOMEONE", 100.00, rules)
+    ('unknown', 'Unknown')
     """
-    for row in lookups.itertuples(index=False):
+    for row in rules.itertuples(index=False):
         if re.search(row.regex, description, re.IGNORECASE):
-            return row.category
-    return "unknown"
+            return row.category, row.type or "Expense"
+    return "unknown", "Expense" if amount < 0 else "Unknown"
 
 
 def to_amount(series):
@@ -81,16 +128,16 @@ def normalize_citi(dataframe):
     ... '''
     >>> df = pd.read_csv(StringIO(csv_string))
 
-    Now we transform this into our normalized form.
+    Now we transform this into our normalized form. Citi reports debits
+    (purchases) as positive, so the sign is flipped to make money out negative.
     >>> print(normalize_citi(df).to_string())
              Date  Amount                               Description
-    0  01/28/2023   14.52  BROOKLYN PARK PET HOSPITABROOKLYN PARKMN
-    1  12/05/2022   -7.49      THE HOME DEPOT #2804 BROOKLYN PARKMN
+    0  01/28/2023  -14.52  BROOKLYN PARK PET HOSPITABROOKLYN PARKMN
+    1  12/05/2022    7.49      THE HOME DEPOT #2804 BROOKLYN PARKMN
     """
     df = dataframe.copy()
-    # Debits (spending) are positive, credits (payments/refunds) are negative.
-    # Reduce them into a single "Amount" column.
-    df["Amount"] = to_amount(df["Debit"]) + to_amount(df["Credit"])
+    # Reduce the Debit and Credit columns into a single "Amount" column.
+    df["Amount"] = -(to_amount(df["Debit"]) + to_amount(df["Credit"]))
     df["Description"] = clean_description(df["Description"])
     return df[NORMALIZED_COLUMNS]
 
@@ -106,16 +153,16 @@ def normalize_discover(dataframe):
     ... '''
     >>> df = pd.read_csv(StringIO(csv_string))
 
-    Now we transform this into our normalized form.
+    Now we transform this into our normalized form. Discover reports purchases
+    as positive, so the sign is flipped to make money out negative.
     >>> print(normalize_discover(df).to_string())
              Date   Amount                                                      Description
-    0  01/10/2022    27.03                                   THE HOME DEPOT #0509 AUSTIN TX
-    1  01/11/2022 -1072.07  DIRECTPAY FULL BALANCE SEE DETAILS OF YOUR NEXT DIRECTPAY BELOW
+    0  01/10/2022   -27.03                                   THE HOME DEPOT #0509 AUSTIN TX
+    1  01/11/2022  1072.07  DIRECTPAY FULL BALANCE SEE DETAILS OF YOUR NEXT DIRECTPAY BELOW
     """
     df = dataframe.copy()
     df = df.rename(columns={"Trans. Date": "Date"})
-    # Spending is already positive, payments/credits negative.
-    df["Amount"] = to_amount(df["Amount"])
+    df["Amount"] = -to_amount(df["Amount"])
     df["Description"] = clean_description(df["Description"])
     return df[NORMALIZED_COLUMNS]
 
@@ -130,17 +177,17 @@ def normalize_wellsfargo(dataframe):
     ... '''
     >>> df = pd.read_csv(StringIO(csv_string))
 
-    Now we normalize. Wells Fargo reports spending as negative, so the sign is
-    flipped to match the other banks. Check numbers are kept in the description.
+    Now we normalize. Wells Fargo already reports money out as negative.
+    Check numbers are kept in the description.
     >>> print(normalize_wellsfargo(df).to_string())
              Date   Amount                        Description
-    0  01/10/2023     7.24  Audible*8931J9V53 Amzn.com/billNJ
-    1  01/09/2023   -15.75      AUTOMATIC PAYMENT - THANK YOU
-    2  01/04/2023  6990.00                          CHECK 544
+    0  01/10/2023    -7.24  Audible*8931J9V53 Amzn.com/billNJ
+    1  01/09/2023    15.75      AUTOMATIC PAYMENT - THANK YOU
+    2  01/04/2023 -6990.00                          CHECK 544
     """
     df = dataframe.copy()
     df = df.rename(columns={"DATE": "Date", "DESCRIPTION": "Description"})
-    df["Amount"] = -to_amount(df["AMOUNT"])
+    df["Amount"] = to_amount(df["AMOUNT"])
     description = clean_description(df["Description"])
     check_number = pd.to_numeric(df["CHECK #"], errors="coerce").astype("Int64")
     has_check = check_number.notna()
@@ -175,6 +222,30 @@ def detect_format(columns):
     return None, None
 
 
+def finalize(transactions, rules):
+    """
+    Sort by date, add Type and Category, and put columns in output order.
+
+    >>> rules = load_rules(StringIO('''regex,category,type
+    ... PAYROLL,paycheck,Income
+    ... '''))
+    >>> df = pd.DataFrame({"Date": ["12/09/2026", "11/28/2026"], "Amount": [-99.82, 2500.0],
+    ...                    "Description": ["APPLE.COM/BILL", "ACME PAYROLL"], "Account": ["Citi", "Checking"]})
+    >>> print(finalize(df, rules).to_string())
+             Date   Amount     Type  Category     Description   Account
+    0  2026-11-28  2500.00   Income  paycheck    ACME PAYROLL  Checking
+    1  2026-12-09   -99.82  Expense   unknown  APPLE.COM/BILL      Citi
+    """
+    df = transactions.copy()
+    dates = pd.to_datetime(df["Date"], format="%m/%d/%Y")
+    df["Date"] = dates.dt.strftime("%Y-%m-%d")
+    classified = [classify(d, a, rules) for d, a in zip(df["Description"], df["Amount"])]
+    df["Category"] = [category for category, _ in classified]
+    df["Type"] = [type_ for _, type_ in classified]
+    df = df.sort_values("Date", kind="stable", ignore_index=True)
+    return df[OUTPUT_COLUMNS]
+
+
 def main():
     """
     The main entry point when this module is run as a script.
@@ -185,7 +256,10 @@ def main():
     parser.add_argument("files", nargs="+", help="Citi, Discover, or Wells Fargo csv exports")
     args = parser.parse_args()
 
-    lookup_df = pd.read_csv("spend_analysis.csv")
+    try:
+        rules = load_rules("spend_analysis.csv")
+    except ValueError as error:
+        sys.exit(f"Error in spend_analysis.csv: {error}")
 
     transaction_dataframes = []
 
@@ -204,11 +278,11 @@ def main():
     if not transaction_dataframes:
         sys.exit("Error: no files could be read.")
 
-    result = pd.concat(transaction_dataframes, ignore_index=True)
-    result["Category"] = result["Description"].apply(lambda x: lookup(x, lookup_df))
-
+    result = finalize(pd.concat(transaction_dataframes, ignore_index=True), rules)
     result.to_csv("out.csv", index=False)
+
     print(f"Wrote {len(result)} transactions to out.csv", file=sys.stderr)
+    print(result.groupby("Type")["Amount"].agg(["count", "sum"]).round(2).to_string(), file=sys.stderr)
 
 
 if __name__ == "__main__":
