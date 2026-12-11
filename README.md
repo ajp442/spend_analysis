@@ -9,6 +9,7 @@ Requires Python 3 with pandas.
 
     ./categorize.py ~/spend_analysis_data/*.csv      # write categorization rules
     ./spend_analysis.py ~/spend_analysis_data/*.csv  # write out.csv
+    ./report.py                                      # write report.html from out.csv
 
 Each csv's file name becomes its `Account` in the output, so give each account
 its own file, e.g. `wellsfargo_checking.csv`, `wellsfargo_creditcard_spouse.csv`.
@@ -59,6 +60,28 @@ In a spreadsheet, a pivot table with Type as rows, Date (grouped by month) as
 columns, and the sum of Amount as values gives monthly cash flow. Filter to
 `Expense` with Category as rows for a spending breakdown.
 
+## report.py
+
+Builds `report.html`, an interactive cash-flow report, from `out.csv`. Open it
+in any web browser. It is one self-contained file that loads nothing from the
+internet, so your transactions stay on your computer, but the file contains
+them: share it only with people who may see them.
+
+    ./report.py                          # out.csv -> report.html
+    ./report.py my_out.csv -o 2026.html
+
+- Totals: income, spending, savings and net cash flow.
+- Monthly cash flow: money in above the line, money out below, with net as a
+  line. Click a month to focus everything else on it; "Show table" lists the
+  values.
+- Spending by category, largest first. Click a category to see its merchants,
+  and a merchant to see its transactions.
+- Every transaction, sortable by any column.
+
+The date range, account and search box at the top apply to everything, and
+each click adds a filter you can remove. Transfers between your own accounts
+are left out of the charts and totals but listed in the transactions table.
+
 ## Rules file
 
 A csv with a header row `regex,category,type`. The first rule whose regex
@@ -99,4 +122,4 @@ editing the file directly.
 
 ## Tests
 
-    python -m doctest -v spend_analysis.py categorize.py
+    python -m doctest -v spend_analysis.py categorize.py report.py
