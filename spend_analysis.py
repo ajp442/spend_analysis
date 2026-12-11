@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """
+Combine transaction history csv files from Citi, Discover, and Wells Fargo into
+one normalized, categorized csv (out.csv).
+
+Normalized columns: Date, Amount, Description, Account, Category
+    Amount sign convention: money spent is positive, money in
+    (payments, refunds, deposits) is negative.
+
 Can run pydoctest on this module with the following command:
 python -m doctest -v spend_analysis.py
 """
 
 import argparse
-import doctest  # noqa: F401  # pylint: disable=W0611
+import os
 import re
 import sys
-from datetime import datetime
 from io import StringIO  # noqa: F401 # pylint: disable=W0611
 
 import pandas as pd
+
+NORMALIZED_COLUMNS = ["Date", "Amount", "Description"]
 
 
 def lookup(description, lookups):
@@ -42,161 +50,165 @@ def lookup(description, lookups):
     return "unknown"
 
 
+def to_amount(series):
+    """
+    Convert a column of money values to floats, tolerating thousands separators.
+
+    >>> to_amount(pd.Series(["1,500.08", "-3.48", None])).tolist()
+    [1500.08, -3.48, 0.0]
+    """
+    cleaned = series.astype("string").str.replace(",", "", regex=False)
+    return pd.to_numeric(cleaned).fillna(0.0).astype(float)
+
+
+def clean_description(series):
+    """
+    Collapse newlines and runs of whitespace so each description is one tidy line.
+
+    >>> clean_description(pd.Series(["AMAZON.COM*815RV1183 AMZN.COM/BILLWA\\n59WZOYDI4QO",
+    ...                              "PURCHASE      AUTHORIZED ON   12/05"])).tolist()
+    ['AMAZON.COM*815RV1183 AMZN.COM/BILLWA 59WZOYDI4QO', 'PURCHASE AUTHORIZED ON 12/05']
+    """
+    return series.astype("string").str.replace(r"\s+", " ", regex=True).str.strip()
+
+
 def normalize_citi(dataframe):
     """
     Example citi csv that we read in.
-    >>> csv_string = '''
-    ... Status,Date,Description,Debit,Credit,Member Name
+    >>> csv_string = '''Status,Date,Description,Debit,Credit,Member Name
     ... Cleared,01/28/2023,BROOKLYN PARK PET HOSPITABROOKLYN PARKMN,14.52,,BOB JHONES
     ... Cleared,12/05/2022,THE HOME DEPOT #2804 BROOKLYN PARKMN,,-7.49,JILL JHONES
     ... '''
-    >>> csv_string_io = StringIO(csv_string)
-
-
-    This is what the passed in dataframe looks like
-    >>> df = pd.read_csv(csv_string_io, header=None)
-    >>> df
-             0           1                                         2      3       4            5
-    0   Status        Date                               Description  Debit  Credit  Member Name
-    1  Cleared  01/28/2023  BROOKLYN PARK PET HOSPITABROOKLYN PARKMN  14.52     NaN   BOB JHONES
-    2  Cleared  12/05/2022      THE HOME DEPOT #2804 BROOKLYN PARKMN    NaN   -7.49  JILL JHONES
-
+    >>> df = pd.read_csv(StringIO(csv_string))
 
     Now we transform this into our normalized form.
-    >>> normalized_df = normalize_citi(df)
-    >>> normalized_df
-    0        Date  Amount                               Description
-    1  01/28/2023   14.52  BROOKLYN PARK PET HOSPITABROOKLYN PARKMN
-    2  12/05/2022   -7.49      THE HOME DEPOT #2804 BROOKLYN PARKMN
-
+    >>> print(normalize_citi(df).to_string())
+             Date  Amount                               Description
+    0  01/28/2023   14.52  BROOKLYN PARK PET HOSPITABROOKLYN PARKMN
+    1  12/05/2022   -7.49      THE HOME DEPOT #2804 BROOKLYN PARKMN
     """
-
     df = dataframe.copy()
-    # Set the column names with the values that are in the first row.
-    df.columns = df.iloc[0]
-    # Remove the first row, as they contained the column names.
-    df = df[1:]
-    # Force the Debit and Credit columns to be numeric values. (they may have been read in as strings because of the first row)
-    df["Debit"] = pd.to_numeric(df["Debit"])
-    df["Credit"] = pd.to_numeric(df["Credit"])
-    # The csv we read in has blanks, instead of zero values, some make all those zero instead of NaN.
-    df.fillna(0, inplace=True)
-    # We want to reduce the Credit and Debit columns into a single "Amount" column.
-    df["Amount"] = df["Credit"] + df["Debit"]
-    # Cast off the columns that have no value to us.
-    df.drop(columns=["Status", "Member Name", "Debit", "Credit"], inplace=True)
-    # Re-arrange the columns to this order.
-    df = df[["Date", "Amount", "Description"]]
-    return df
+    # Debits (spending) are positive, credits (payments/refunds) are negative.
+    # Reduce them into a single "Amount" column.
+    df["Amount"] = to_amount(df["Debit"]) + to_amount(df["Credit"])
+    df["Description"] = clean_description(df["Description"])
+    return df[NORMALIZED_COLUMNS]
 
 
 def normalize_discover(dataframe):
     """
-
-        Example discover csv that we read in.
-    >>> csv_string = '''
-    ... Trans. Date,Post Date,Description,Amount,Category
-    ... 01/10/2022,01/11/2022,"THE HOME DEPOT #0509 AUSTIN TX",27.03,"Home Improvement"
-    ... 01/11/2022,01/11/2022,"NEW TECH TENNIS AUSTIN TX",35.32,"Merchandise"
+    Example discover csv that we read in. Discover may wrap descriptions across
+    several lines and uses thousands separators in amounts.
+    >>> csv_string = '''Trans. Date,Description,Amount,Category
+    ... 01/10/2022,"THE HOME DEPOT #0509 AUSTIN TX",27.03,"Home Improvement"
+    ... 01/11/2022,"DIRECTPAY FULL BALANCE
+    ... SEE DETAILS OF YOUR NEXT DIRECTPAY BELOW","-1,072.07",Payments and Credits
     ... '''
-    >>> csv_string_io = StringIO(csv_string)
-
-        This is what the passed in dataframe looks like
-    >>> df = pd.read_csv(csv_string_io, header=None)
-    >>> df
-                 0           1                               2       3                 4
-    0  Trans. Date   Post Date                     Description  Amount          Category
-    1   01/10/2022  01/11/2022  THE HOME DEPOT #0509 AUSTIN TX   27.03  Home Improvement
-    2   01/11/2022  01/11/2022       NEW TECH TENNIS AUSTIN TX   35.32       Merchandise
-
+    >>> df = pd.read_csv(StringIO(csv_string))
 
     Now we transform this into our normalized form.
-    >>> normalized_df = normalize_discover(df)
-    >>> normalized_df
-    0        Date                     Description  Amount
-    1  01/10/2022  THE HOME DEPOT #0509 AUSTIN TX   27.03
-    2  01/11/2022       NEW TECH TENNIS AUSTIN TX   35.32
-
+    >>> print(normalize_discover(df).to_string())
+             Date   Amount                                                      Description
+    0  01/10/2022    27.03                                   THE HOME DEPOT #0509 AUSTIN TX
+    1  01/11/2022 -1072.07  DIRECTPAY FULL BALANCE SEE DETAILS OF YOUR NEXT DIRECTPAY BELOW
     """
-
     df = dataframe.copy()
-    df.columns = df.iloc[0]
-    df = df[1:]
-    df.drop(columns=["Post Date", "Category"], inplace=True)
-    df.rename(columns={"Trans. Date": "Date"}, inplace=True)
-    df = df[["Date", "Description", "Amount"]]
-    df["Amount"] = pd.to_numeric(df["Amount"])
-    return df
+    df = df.rename(columns={"Trans. Date": "Date"})
+    # Spending is already positive, payments/credits negative.
+    df["Amount"] = to_amount(df["Amount"])
+    df["Description"] = clean_description(df["Description"])
+    return df[NORMALIZED_COLUMNS]
 
 
 def normalize_wellsfargo(dataframe):
     """
-        Example wells fargo csv that we read in
-    >>> csv_string = '''
-    ... "01/10/2023","-7.24","*","","Audible*8931J9V53 Amzn.com/billNJ"
-    ... "01/04/2023","-206.36","*","","STATE FARM INSURANCE 800-956-6310 IL"
+    Example wells fargo csv (checking or credit card) that we read in.
+    >>> csv_string = '''"DATE","DESCRIPTION","AMOUNT","CHECK #","STATUS"
+    ... "01/10/2023","Audible*8931J9V53 Amzn.com/billNJ","-7.24",,"Posted"
+    ... "01/09/2023","AUTOMATIC PAYMENT - THANK YOU","15.75",,"Posted"
+    ... "01/04/2023","CHECK","-6990.00","544","Posted"
     ... '''
-    >>> csv_string_io = StringIO(csv_string)
-    >>> df = pd.read_csv(csv_string_io, header=None)
-    >>> df
-                0       1  2   3                                     4
-    0  01/10/2023   -7.24  * NaN     Audible*8931J9V53 Amzn.com/billNJ
-    1  01/04/2023 -206.36  * NaN  STATE FARM INSURANCE 800-956-6310 IL
+    >>> df = pd.read_csv(StringIO(csv_string))
 
-
-
-    Now we normalize
-    >>> normalized_df = normalize_wellsfargo(df)
-    >>> normalized_df
-             Date  Amount                           Description
-    0  01/10/2023   -7.24     Audible*8931J9V53 Amzn.com/billNJ
-    1  01/04/2023 -206.36  STATE FARM INSURANCE 800-956-6310 IL
-
+    Now we normalize. Wells Fargo reports spending as negative, so the sign is
+    flipped to match the other banks. Check numbers are kept in the description.
+    >>> print(normalize_wellsfargo(df).to_string())
+             Date   Amount                        Description
+    0  01/10/2023     7.24  Audible*8931J9V53 Amzn.com/billNJ
+    1  01/09/2023   -15.75      AUTOMATIC PAYMENT - THANK YOU
+    2  01/04/2023  6990.00                          CHECK 544
     """
     df = dataframe.copy()
-    df.drop(columns=[2, 3], inplace=True)
-    df.columns = ["Date", "Amount", "Description"]
-    return df
+    df = df.rename(columns={"DATE": "Date", "DESCRIPTION": "Description"})
+    df["Amount"] = -to_amount(df["AMOUNT"])
+    description = clean_description(df["Description"])
+    check_number = pd.to_numeric(df["CHECK #"], errors="coerce").astype("Int64")
+    has_check = check_number.notna()
+    description[has_check] = description[has_check] + " " + check_number[has_check].astype("string")
+    df["Description"] = description
+    return df[NORMALIZED_COLUMNS]
+
+
+# Each known format, identified by the columns in its header row.
+FORMATS = [
+    ("Citi", {"Status", "Date", "Description", "Debit", "Credit"}, normalize_citi),
+    ("Discover", {"Trans. Date", "Description", "Amount"}, normalize_discover),
+    ("Wells Fargo", {"DATE", "DESCRIPTION", "AMOUNT", "CHECK #"}, normalize_wellsfargo),
+]
+
+
+def detect_format(columns):
+    """
+    Return (name, normalize_function) for a header, or (None, None) if unknown.
+
+    >>> detect_format(["Trans. Date", "Description", "Amount", "Category"])[0]
+    'Discover'
+    >>> detect_format(["DATE", "DESCRIPTION", "AMOUNT", "CHECK #", "STATUS"])[0]
+    'Wells Fargo'
+    >>> detect_format(["foo", "bar"])
+    (None, None)
+    """
+    present = {str(c).strip() for c in columns}
+    for name, required, normalize in FORMATS:
+        if required <= present:
+            return name, normalize
+    return None, None
 
 
 def main():
     """
-    The main entry point when this module is run as a scrpt.
+    The main entry point when this module is run as a script.
     """
-    lookup_df = pd.read_csv("spend_analysis.csv")
-
     parser = argparse.ArgumentParser(
-        description="Takes in transaction history from csv files and aggrigates them into one csv called out.csv"
+        description="Takes in transaction history from csv files and aggregates them into one csv called out.csv"
     )
-    parser.add_argument(
-        "files", nargs="+", type=argparse.FileType("r"), default=sys.stdin
-    )
-
+    parser.add_argument("files", nargs="+", help="Citi, Discover, or Wells Fargo csv exports")
     args = parser.parse_args()
+
+    lookup_df = pd.read_csv("spend_analysis.csv")
 
     transaction_dataframes = []
 
-    for file in args.files:
-        # logic for figuring out what format the csv is in (citi, discover, wells fargo, etc)
-        df = pd.read_csv(file, header=None)
-        if "Status" == df[0][0]:
-            df = normalize_citi(df)
-            transaction_dataframes.append(df)
-        elif "Trans. Date" == df[0][0]:
-            df = normalize_discover(df)
-            transaction_dataframes.append(df)
-        else:
-            try:
-                datetime.strptime(df[0][0], "%m/%d/%Y").date()
-                df = normalize_wellsfargo(df)
-                transaction_dataframes.append(df)
-            except ValueError:
-                print("Error: Unknown format from", file.name)
+    for path in args.files:
+        # utf-8-sig strips the byte order mark Discover puts at the start of its file.
+        df = pd.read_csv(path, encoding="utf-8-sig")
+        name, normalize = detect_format(df.columns)
+        if normalize is None:
+            print("Error: Unknown format from", path, "columns:", list(df.columns), file=sys.stderr)
+            continue
+        df = normalize(df)
+        df["Account"] = os.path.splitext(os.path.basename(path))[0]
+        print(f"{path}: {name}, {len(df)} transactions", file=sys.stderr)
+        transaction_dataframes.append(df)
 
-    result = pd.concat(transaction_dataframes)
+    if not transaction_dataframes:
+        sys.exit("Error: no files could be read.")
+
+    result = pd.concat(transaction_dataframes, ignore_index=True)
     result["Category"] = result["Description"].apply(lambda x: lookup(x, lookup_df))
 
     result.to_csv("out.csv", index=False)
+    print(f"Wrote {len(result)} transactions to out.csv", file=sys.stderr)
 
 
 if __name__ == "__main__":
