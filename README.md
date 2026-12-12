@@ -74,7 +74,7 @@ The **Cash flow** tab shows:
 
 - Totals: income, spending, savings and net cash flow.
 - Monthly cash flow: money in above the line, money out below, with net as a
-  line. Hover over a month for its values, and click it to focus everything
+  dot for each month. Hover over a month for its values, and click it to focus everything
   else on it.
 
 The **Spending** tab shows:

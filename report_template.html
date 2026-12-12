@@ -119,6 +119,7 @@ button { font: inherit; color: inherit; }
 .tile .note { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
 .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
 .linekey { width: 14px; height: 2px; border-radius: 1px; display: inline-block; flex: none; }
+.dotkey { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 
 .card {
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
@@ -466,7 +467,7 @@ function renderKpis() {
   for (const t of tiles) {
     const tile = el("div", { class: "tile" });
     const label = el("div", { class: "label" });
-    const key = el("span", { class: t.line ? "linekey" : "swatch" });
+    const key = el("span", { class: t.line ? "dotkey" : "swatch" });
     key.style.background = t.color || "var(--ink)";
     label.append(key, document.createTextNode(t.label));
     tile.append(label, el("div", { class: "value" }, t.value));
@@ -506,7 +507,7 @@ function renderLegend(host, series, lineLabel) {
   }
   if (lineLabel) {
     const item = el("span", { class: "item" });
-    const key = el("span", { class: "linekey" });
+    const key = el("span", { class: "dotkey" });
     key.style.background = "var(--ink)";
     item.append(key, document.createTextNode(lineLabel));
     host.append(item);
@@ -578,16 +579,12 @@ function drawMonthlyStack(host, data, series, opts) {
     }
   });
 
-  // Optional line with ringed dots.
+  // Optional series drawn as ringed dots, one per month (no connecting line).
   if (hasLine) {
-    const points = data.map((d, i) => [cx(i), y(d.line)]);
-    svg.append(svgEl("path", { d: "M" + points.map(p => p.join(",")).join("L"), fill: "none",
-                               stroke: "var(--ink)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
-    if (band >= 10) {
-      for (const [px, py] of points) {
-        svg.append(svgEl("circle", { cx: px, cy: py, r: 4, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": 2 }));
-      }
-    }
+    const r = band >= 10 ? 4 : 2.5, ring = band >= 10 ? 2 : 1;
+    data.forEach((d, i) => {
+      svg.append(svgEl("circle", { cx: cx(i), cy: y(d.line), r, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": ring }));
+    });
   }
 
   // X labels: thin them out so they never collide; show the year under the first label of each year.
